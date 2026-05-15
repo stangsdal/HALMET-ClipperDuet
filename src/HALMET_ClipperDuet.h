@@ -5,7 +5,6 @@
 
 #if defined(ARDUINO_ARCH_ESP32) && __has_include(<ESP32SPISlave.h>)
 #define HAMLET_CLIPPERDUET_HAS_SPI_CAPTURE 1
-#include <ESP32SPISlave.h>
 #endif
 
 class tN2kMsg;
@@ -118,6 +117,10 @@ class Esp32SpiCapture {
   };
 
   explicit Esp32SpiCapture(const Pins& pins);
+  ~Esp32SpiCapture();
+
+  Esp32SpiCapture(const Esp32SpiCapture&) = delete;
+  Esp32SpiCapture& operator=(const Esp32SpiCapture&) = delete;
 
   void Begin();
 
@@ -126,7 +129,7 @@ class Esp32SpiCapture {
 
  private:
   Pins pins_;
-  ESP32SPISlave slave_;
+  void* slave_ = nullptr;
   uint8_t rx_buf_[kFrameBufferSize]{};
 };
 #endif

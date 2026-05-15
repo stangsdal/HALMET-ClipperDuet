@@ -3,6 +3,10 @@
 #include <N2kMessages.h>
 #include <string.h>
 
+#if defined(HAMLET_CLIPPERDUET_HAS_SPI_CAPTURE)
+#include <ESP32SPISlave.h>
+#endif
+
 namespace hamlet {
 namespace clipperduet {
 
@@ -387,33 +391,60 @@ bool Decoder::BuildDistanceLogMessage(tN2kMsg& msg, double days_since_1970,
 #if defined(HAMLET_CLIPPERDUET_HAS_SPI_CAPTURE)
 Esp32SpiCapture::Esp32SpiCapture(const Pins& pins) : pins_(pins) {}
 
+Esp32SpiCapture::~Esp32SpiCapture() {
+  auto* slave = static_cast<ESP32SPISlave*>(slave_);
+  if (slave != nullptr) {
+    slave->end();
+    delete slave;
+    slave_ = nullptr;
+  }
+}
+
 void Esp32SpiCapture::Begin() {
-  slave_.setDataMode(SPI_MODE3);
-  slave_.begin(HSPI, pins_.clk, pins_.miso, pins_.mosi, pins_.cs);
+  auto* slave = static_cast<ESP32SPISlave*>(slave_);
+  if (slave_ == nullptr) {
+    slave = new ESP32SPISlave();
+    slave_ = slave;
+  }
+
+  slave->setDataMode(SPI_MODE3);
+  slave->begin(HSPI, pins_.clk, pins_.miso, pins_.mosi, pins_.cs);
   memset(rx_buf_, 0, sizeof(rx_buf_));
 }
 
 bool Esp32SpiCapture::ReadFrame(uint8_t* out_frame, size_t* out_size) {
-  if (!out_frame || !out_size) {
+  auto* slave = static_cast<ESP32SPISlave*>(slave_);
+  if (!out_frame || !out_size || slave == nullptr) {
     return false;
   }
 
-  if (slave_.remained() == 0) {
-    slave_.queue(rx_buf_, kFrameBufferSize);
-  }
-
-  if (!slave_.available()) {
+  if (slave->numTransactionsCompleted() == 0) {
+    if (slave->numTransactionsInFlight() == 0) {
+      if (slave->queue(nullptr, rx_buf_, kFrameBufferSize)) {
+        slave->trigger();
+      }
+    }
     return false;
   }
 
-  size_t frame_size = slave_.size();
+  size_t frame_size = slave->numBytesReceived();
+  if (frame_size == 0) {
+    return false;
+  }
   if (frame_size > kFrameBufferSize) {
     frame_size = kFrameBufferSize;
   }
 
   memcpy(out_frame, rx_buf_, frame_size);
   *out_size = frame_size;
-  slave_.pop();
+
+  if (slave->numTransactionsInFlight() == 0 &&
+      slave->numTransactionsCompleted() == 0) {
+    if (slave->queue(nullptr, rx_buf_, kFrameBufferSize)) {
+      slave->trigger();
+    }
+  }
+
   return true;
 }
 #endif
